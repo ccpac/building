@@ -1,192 +1,219 @@
 #include "myheader.h"
 
 int main(){
-    // Setting parameters
-    params_ip params;
-    params.Nx = 100;
-    params.L = 0.50;
-    params.L1 = 0.02;
-    params.L2 = 0.30;
-    params.x1 = 0.08;
-    params.x2 = 0.27;
-    params.x3 = 0.45;
-    params.dx = params.L/(double)params.Nx;
-    x2i(&params);
-    params.rhoc1 = 2.2e6;
-    params.rhoc2 = 2.8e6;
-    params.rhoc3 = 1.6e6;
-    params.k1 = 0.8;
-    params.k2 = 2.3;
-    params.k3 = 1.75;
-    params.T0 = 15.0;
-    params.q = 100.;
-    params.Nfts = 5;
-    // Reading data and assembling measurement and T @ x = 0 vectors
-    /* vy rationale 
-        vy_full = [T1_0, T2_0, T3_0, T1_1, T2_1, T3_1, ..., T1_Ndays-1, T2_Ndays-1, T3_Ndays-1]
-        vy = [T1_0, T2_0, T3_0, T1_1, T2_1, T3_1, ..., T1_Nfts-1, T2_Nfts-1, T3_Nfts-1]
-    */
+    // Global Controls
+    int run_synthetic = 1;
+
+    // Reading Data Files and Assessing Number of Days
     int Ndays;
     double *data = NULL;
-    read_data(&data, &Ndays);
+    if(read_data(&data, &Ndays) != 0){
+        return EXIT_FAILURE;
+    }
 
+    // Setting parameters struct
+    params_ip params;
+    params.Ndays = Ndays;
+    params.Ndat = Ndays;
+    parameters(0, &params);
+
+    // Reestructuring data
     double *vy_full = calloc(3 * Ndays, sizeof(double));
-    double *vT0 = calloc(Ndays, sizeof(double));
-    double *vt = calloc(Ndays, sizeof(double));
+    double *vye_full = calloc(3 * Ndays, sizeof(double));
     for(int i = 0; i < Ndays; i++){
-        vt[i] = data[i];
+        params.vt[i] = data[i];
         vy_full[3 * i] = data[Ndays + i];
         vy_full[3 * i + 1] = data[2 * Ndays + i];
         vy_full[3 * i + 2] = data[3 * Ndays + i];
-        vT0[i] = data[4 * Ndays + i];
+        vye_full[3 * i] = vy_full[3 * i];
+        vye_full[3 * i + 1] = vy_full[3 * i + 1];
+        vye_full[3 * i + 2] = vy_full[3 * i + 2];
+        params.vT0[i] = data[4 * Ndays + i];
     }
-    // Allocating vectors and matrices for the inverse problem
-    
-    double dp = 0.;
-    double p = 100.;
-    double h = 1.e-5;
-    double tol = 1.e-3;
-    int count, max_iter = 100;
-    params.vy = gsl_vector_calloc(3 * params.Nfts);
-    gsl_vector *vf = gsl_vector_calloc(3 * params.Nfts);
-    gsl_vector *vfp = gsl_vector_calloc(3 * params.Nfts);
-    gsl_vector *mJ = gsl_vector_calloc(3 * params.Nfts);
-    gsl_vector *vr = gsl_vector_calloc(3* params.Nfts);
-    double mJ2;
 
-    params.vT = calloc(params.Nx, sizeof(double));
-    double *vTd = calloc(params.Nx, sizeof(double));
+    // Simulate synthetic measurements 
+    if(!run_synthetic){
+        printf("Using real measurements...\n");
+    }else
+    {
+        char filename[] = "synthetic_data.txt";
+        FILE *fp = fopen(filename, "r");
+        int rebuild_synthetic = (fp == NULL);
+        if(fp != NULL){
+            fseek(fp, 0, SEEK_END);
+            rebuild_synthetic = (ftell(fp) == 0);
+            fclose(fp);
+        }
 
-    params.vt = calloc(params.Nfts, sizeof(double));
-    params.vT0 = calloc(params.Nfts, sizeof(double));
-
-    // Create synthetic data
-    char synthetic_data[] = "synthetic_data.txt";
-    if(1){
-        FILE *fp0 = fopen(synthetic_data, "r");
-        if(fp0 != NULL){
-            printf("Synthetic data file already exists. Skipping creation.\n");
-            double dum1, dum2;
-            for(int it = 0; it < Ndays - 1; it++){
-                fscanf(fp0, "%lf %lf %lf %lf %lf %lf", &dum1, &dum2, &vy_full[3 * it], &vy_full[3 * it + 1], &vy_full[3 * it + 2], &vT0[it]);
+        if(rebuild_synthetic){
+            printf("Synthetic data not found. Running a new simulation...\n");
+            fp = fopen(filename, "w");
+            if(fp == NULL){
+                perror("Error creating synthetic data file");
+                free(data);
+                free(vy_full);
+                parameters(1, &params);
+                return EXIT_FAILURE;
             }
-            fclose(fp0);
-        } else {
-            printf("Synthetic data file not found. Generating...\n");
-            fflush(stdout);
-            double sigma = 0.5;
+
+            const gsl_odeiv2_step_type *T = gsl_odeiv2_step_rk8pd;
+            gsl_odeiv2_system sys = {func, NULL, params.Nx, &params};
+            gsl_odeiv2_driver *driver = gsl_odeiv2_driver_alloc_y_new(&sys, T, 1e-6, 1e-6, 0.0);
+            double sy = 0.5; // Standard deviation of noise
             gsl_rng_env_setup();
-            const gsl_rng_type *T = gsl_rng_default;
-            gsl_rng *r = gsl_rng_alloc(T);
-            gsl_rng_set(r, 12345);
-            for(int i = 0; i < params.Nx; i++) params.vT[i] = params.T0;
-            FILE *fp1 = fopen(synthetic_data, "w");
-            for(int it = 0; it < Ndays - 1; it++){
-                params.q = heat_flux(vt[it]);
-                vT0[it] = T0(vt[it]);
-                forward_problem(it, 1, vt, params.vy, params.vT, vT0, &params);
-                fprintf(fp1, "%e %e %e %e %e %e\n", vt[it], params.q, params.vT[params.i1], params.vT[params.i2], params.vT[params.i3], vT0[it]);
-                vy_full[3 * it] = params.vT[params.i1] + sigma * gsl_ran_gaussian(r, 1.0);
-                vy_full[3 * it + 1] = params.vT[params.i2] + sigma * gsl_ran_gaussian(r, 1.0);
-                vy_full[3 * it + 2] = params.vT[params.i3] + sigma * gsl_ran_gaussian(r, 1.0);
-                printf("-------------------SYNTHETIC DATA-------------------\n");
-                printf("Time: %f, Estimated q: %e\n", vt[it], params.q);
-                printf("Temperatures - Exact / Experimental\n");
-                printf("T1: %e / %e\n", vy_full[3 * it], params.vT[params.i1]);
-                printf("T2: %e / %e\n", vy_full[3 * it + 1], params.vT[params.i2]);
-                printf("T3: %e / %e\n", vy_full[3 * it + 2], params.vT[params.i3]);
-                printf("Tx0: %e\n", vT0[it]);
+            gsl_rng *rng = gsl_rng_alloc(gsl_rng_default);
+            gsl_rng_set(rng, 12345UL);
+
+            for(int i = 0; i < params.Nx; i++) params.vT[i] = params.vT0[0];
+            double t = params.vt[0] * 3600.;
+            for(int it = 0; it < Ndays; it++){
+                double ti = params.vt[it] * 3600.;
+                params.vT0[it] = T0(params.vt[it]);
+                params.T0 = params.vT0[it];
+                params.q = heat_flux(params.vt[it]);
+                gsl_odeiv2_driver_apply(driver, &t, ti, params.vT);
+                vye_full[3 * it] = params.vT[params.i1];
+                vye_full[3 * it + 1] = params.vT[params.i2];
+                vye_full[3 * it + 2] = params.vT[params.i3];
+                vy_full[3 * it] = vye_full[3 * it] + gsl_ran_gaussian(rng, sy);
+                vy_full[3 * it + 1] = vye_full[3 * it + 1] + gsl_ran_gaussian(rng, sy);
+                vy_full[3 * it + 2] = vye_full[3 * it + 2] + gsl_ran_gaussian(rng, sy);
+                fprintf(fp, "%lf %lf %lf %lf %lf %lf %lf %lf %lf\n", 
+                    params.vt[it], 
+                    vye_full[3 * it], 
+                    vye_full[3 * it + 1], 
+                    vye_full[3 * it + 2], 
+                    vy_full[3 * it],
+                    vy_full[3 * it + 1],
+                    vy_full[3 * it + 2],
+                    params.vT0[it], 
+                    params.q
+                );
+                printf("Time step %d/%d completed.\n", it + 1, Ndays);
             }
-            fclose(fp1);
-            gsl_rng_free(r);
-            printf("Done.\n");
+            gsl_rng_free(rng);
+            gsl_odeiv2_driver_free(driver);
+            fclose(fp);
+        }else{
+            fp = fopen(filename, "r");
+            if(fp == NULL){
+                perror("Error opening synthetic data file");
+                free(data);
+                free(vy_full);
+                parameters(1, &params);
+                return EXIT_FAILURE;
+            }
+            printf("Synthetic data found. Reading...\n");
+            for(int it = 0; it < Ndays; it++){
+                double dum;
+                if(fscanf(fp, "%lf %lf %lf %lf %lf %lf %lf %lf %lf", 
+                    &params.vt[it],
+                    &vye_full[3 * it],
+                    &vye_full[3 * it + 1],
+                    &vye_full[3 * it + 2], 
+                    &vy_full[3 * it], 
+                    &vy_full[3 * it + 1], 
+                    &vy_full[3 * it + 2], 
+                    &params.vT0[it], 
+                    &dum) != 9){
+                    fprintf(stderr, "Malformed synthetic data at row %d\n", it);
+                    fclose(fp);
+                    free(data);
+                    free(vy_full);
+                    free(vye_full);
+                    parameters(1, &params);
+                    return EXIT_FAILURE;
+                }
+            }
+            fclose(fp);
         }
     }
-    // Preparing Nonlinear Least Squares Solver
+    // Allocating vectors and matrices for the inverse problem
+    params.vy = gsl_vector_calloc(3 * params.Nfts);
+
     gsl_multifit_nlinear_fdf fdf;
     fdf.f = residuals;
-    fdf.df = NULL;
+    fdf.df = NULL; // Still letting GSL approximate the Jacobian
     fdf.fvv = NULL;
     fdf.n = 3 * params.Nfts;
     fdf.p = 1;
     fdf.params = &params;
 
     gsl_multifit_nlinear_parameters fdf_params = gsl_multifit_nlinear_default_parameters();
+    gsl_multifit_nlinear_workspace *w = gsl_multifit_nlinear_alloc(
+        gsl_multifit_nlinear_trust, &fdf_params, fdf.n, fdf.p);
+    gsl_vector *x = gsl_vector_calloc(fdf.p);
 
-    gsl_multifit_nlinear_workspace *work = gsl_multifit_nlinear_alloc(gsl_multifit_nlinear_trust, &fdf_params, fdf.n, fdf.p);
-
-    gsl_vector *vp = gsl_vector_calloc(1);
-    gsl_vector_set(vp, 0, 0.0);
-
-    gsl_multifit_nlinear_init(vp, &fdf, work);
-
-    // Solving The Inverse Problem
-    printf("Solving the inverse problem.\n");
-    FILE *fp2 = fopen("estimates.txt", "w");
-    for(int i = 0; i < params.Nx; i++) params.vT[i] = params.T0;
-    for(int it = 0; it < Ndays - 1 - params.Nfts; it++){
-        // Assembly vy from vy_full
-        for(int i = 0; i < params.Nfts; i++){
-            gsl_vector_set(params.vy, 3 * i, vy_full[3 * (it + i)]);
-            gsl_vector_set(params.vy, 3 * i + 1, vy_full[3 * (it + i + 1)]);
-            gsl_vector_set(params.vy, 3 * i + 2, vy_full[3 * (it + i + 2)]);
-            params.vt[i] = vt[it + i];
-            params.vT0[i] = vT0[it + i];
+    // Sequential Function Specification Method
+    FILE *fp = fopen("estimates.txt", "w");
+    for(int i = 0; i < params.Nx; i++) params.vT[i] = params.vT0[0];
+    params.T0 = params.vT0[0];
+    gsl_vector_set(x, 0, 250.);  // Starting guess
+    for(int it = 0; it < Ndays - params.Nfts; it++){
+        // Set the current time step
+        params.it = it;
+        
+        // Assembling the vector of measurements
+        for(int j = 0; j < params.Nfts; j++){
+            gsl_vector_set(params.vy, 3 * j + 0, vy_full[3 * (it + j + 1) + 0]);
+            gsl_vector_set(params.vy, 3 * j + 1, vy_full[3 * (it + j + 1) + 1]);
+            gsl_vector_set(params.vy, 3 * j + 2, vy_full[3 * (it + j + 1) + 2]);
         }
 
+        // Initialize the solver with initial guess
+        gsl_multifit_nlinear_init(x, &fdf, w);
+
         int status, info;
-        do{
-            status = gsl_multifit_nlinear_iterate(work);
-            printf("%e\n",gsl_vector_get(work->x,0));
-        }while(status == GSL_CONTINUE);
-        return 0;
+        int c = 0;
+        do {
+            c++;
+            //printf("%d\n", c);
+            status = gsl_multifit_nlinear_iterate(w);
+            //printf("d = %d, dp = %e\n", c, gsl_vector_get(w->x, 0));
+        
+            if (status) break;
+            status = gsl_multifit_nlinear_test(1e-15, 0., 0.0, &info, w);
+        } while (status == GSL_CONTINUE);
 
-
-        /**********************
-        count = 0;
-        do{
-            count++;
-        // Calculate sensitivity matrix
-            params.q = p;
-            for(int i = 0; i < params.Nx; i++) params.vT[i] = params.vT[i];
-            forward_problem(it, params.Nfts, vt, vf, params.vT, params.vT0, &params);
-            params.q = p * (1.0 + h);
-            for(int i = 0; i < params.Nx; i++) params.vT[i] = params.vT[i];
-            forward_problem(it, params.Nfts, vt, vfp, params.vT, params.vT0, &params);
-            for(int i = 0; i < 3* params.Nfts; i++) gsl_vector_set(mJ, i, (gsl_vector_get(vfp, i) - gsl_vector_get(vf, i))/(h * p));
-        // Assembly Fisher Information Matrix and solve LS problem
-            for(int i = 0; i < 3 * params.Nfts; i++)gsl_vector_set(vr, i, gsl_vector_get(vy, i) - gsl_vector_get(vf, i));
-            gsl_blas_ddot(mJ, mJ, &mJ2);
-            gsl_blas_ddot(mJ, vr, &dp);
-        // Update parameter and test convergence
-            dp /= mJ2;
-            p += dp;
-            //printf("Time: %f, Iter: %d, Estimate/Delta: %e %e, Tx0 = %e\n", vt[it], count, p, dp, vT0[it]);
-        } while(fabs(dp/p) > tol && count < max_iter);
-        **********************/
-
-        forward_problem(it, params.Nfts, vt, vf, params.vT, params.vT0, &params);
-        printf("-------------------ESTIMATES-------------------\n");
-        printf("Time: %f, Estimated q: %e\n", vt[it], p);
-        printf("Temperatures - Measured / Estimated / Rel. Dif.:\n");
-        printf("T1: %e / %e / %.2f %%\n", vy_full[3 * it], params.vT[params.i1], 100. * (vy_full[3 * it] - params.vT[params.i1])/vy_full[3 * it]);
-        printf("T2: %e / %e / %.2f %%\n", vy_full[3 * it + 1], params.vT[params.i2], 100. * (vy_full[3 * it + 1] - params.vT[params.i2])/vy_full[3 * it + 1]);
-        printf("T3: %e / %e / %.2f %%\n", vy_full[3 * it + 2], params.vT[params.i3], 100. * (vy_full[3 * it + 2] - params.vT[params.i3])/vy_full[3 * it + 2]);
-        printf("Tx0: %e\n", params.vT0[it]);
-        printf("Iterations: %d, mJ2: %e, eps: %e\n", count, mJ2, fabs(dp/p));
-        fprintf(fp2, "%e %e %e %e %e %e %e %e\n", vt[it], p, vy_full[3 * it], params.vT[params.i1], vy_full[3 * it + 1], params.vT[params.i2], vy_full[3 * it + 2], params.vT[params.i3]);
-        fflush(fp2);
+        // Store the result
+        {
+            const gsl_vector *xsol = gsl_multifit_nlinear_position(w);
+            gsl_vector_memcpy(x, xsol);
+            params.q = gsl_vector_get(xsol, 0);
+        }
+        forward_problem(it, NULL, &params);
+        
+        // Output Panel
+        gsl_vector *vdum = gsl_multifit_nlinear_residual(w);
+        double T1, T2, T3, ye1, ye2, ye3, y1, y2, y3, phi;
+        gsl_blas_ddot(vdum, vdum, &phi);
+        T1 = params.vT[params.i1];
+        T2 = params.vT[params.i2];
+        T3 = params.vT[params.i3];
+        ye1 = vye_full[3 * (it + 1) + 0];
+        ye2 = vye_full[3 * (it + 1) + 1];
+        ye3 = vye_full[3 * (it + 1) + 2];
+        y1 = gsl_vector_get(params.vy, 0);
+        y2 = gsl_vector_get(params.vy, 1);
+        y3 = gsl_vector_get(params.vy, 2);
+        printf("---------------- IT %d ----------------\n", it);
+        printf("t [h] = %e, q [W/m2] = %e, phi = %e\n", params.vt[it], gsl_vector_get(x, 0), phi);
+        printf("T1 [ºC] = %e | %e | %e \nT2 [ºC] = %e | %e | %e\nT3 [ºC] = %e | %e | %e\n", 
+            y1, T1, fabs(y1 - T1)/y1 * 100.,
+            y2, T2, fabs(y2 - T2)/y2 * 100.,
+            y3, T3, fabs(y3 - T3)/y3 * 100.);
+        fprintf(fp, "%lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf\n",
+            params.vt[it], params.vt[it + 1], ye1, y1, T1, ye2, y2, T2, ye3, y3, T3, gsl_vector_get(x, 0));
+        fflush(fp);
     }
 
-    // Releasing pointers
-    fclose(fp2);
+    // Freeing allocated memory
+    fclose(fp);
     free(data);
     free(vy_full);
-    free(params.vt);
-    free(params.vT0);
-    gsl_vector_free(params.vy);
-    gsl_vector_free(vf);
-    gsl_vector_free(mJ);
-    gsl_vector_free(vr);
+    free(vye_full);
+    parameters(1, &params);
+    gsl_multifit_nlinear_free(w);
+    gsl_vector_free(x);
     return 0;
 }

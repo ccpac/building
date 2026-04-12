@@ -13,22 +13,50 @@ plot '< paste ./data/tsave.txt ./data/TxL.txt' using 1:2 with lines lw 2 title '
      '< paste ./data/tsave.txt ./data/Tx0.txt' using 1:2 with lines lw 2 title 'T(x=0)'
      
 set output './Twall1.png'
-plot 'estimates.txt' using 1:3 with lines lw 2 title 'Twall1 - Exp',\
-     'estimates.txt' using 1:4 with lines lw 2 title 'Twall 1 - Est'
+set multiplot layout 2,1
+set xlabel 'Time'
+set ylabel 'Temperature'
+plot 'estimates.txt' using 2:3 with lines lw 2 title 'Twall1 - Exact',\
+     'estimates.txt' using 2:4 with lines lw 2 title 'Twall1 - Exp',\
+     'estimates.txt' using 2:5 with lines lw 2 title 'Twall1 - Est'
+set xlabel 'Time'
+set ylabel 'Residuals'
+plot 'estimates.txt' using 2:($4-$5) with lines lw 2 title 'Twall1 Residuals'
+unset multiplot
 
 set output './Twall2.png'
-plot 'estimates.txt' using 1:5 with lines lw 2 title 'Twall2 - Exp',\
-     'estimates.txt' using 1:6 with lines lw 2 title 'Twall2 - Est'
+set multiplot layout 2,1
+set xlabel 'Time'
+set ylabel 'Temperature'
+plot 'estimates.txt' using 2:6 with lines lw 2 title 'Twall2 - Exact',\
+     'estimates.txt' using 2:7 with lines lw 2 title 'Twall2 - Exp',\
+     'estimates.txt' using 2:8 with lines lw 2 title 'Twall2 - Est'
+set xlabel 'Time'
+set ylabel 'Residuals'
+plot 'estimates.txt' using 2:($7-$8) with lines lw 2 title 'Twall2 Residuals'
+unset multiplot
 
 set output './Twall3.png'
-plot 'estimates.txt' using 1:7 with lines lw 2 title 'Twall3 - Exp',\
-     'estimates.txt' using 1:8 with lines lw 2 title 'Twall3 - Est'
+set multiplot layout 2,1
+set xlabel 'Time'
+set ylabel 'Temperature'
+plot 'estimates.txt' using 2:9 with lines lw 2 title 'Twall3 - Exact',\
+     'estimates.txt' using 2:10 with lines lw 2 title 'Twall3 - Exp',\
+     'estimates.txt' using 2:11 with lines lw 2 title 'Twall3 - Est'
+set xlabel 'Time'
+set ylabel 'Residuals'
+plot 'estimates.txt' using 2:($10-$11) with lines lw 2 title 'Twall3 Residuals'
+unset multiplot
+
+f(t) = q0 * cos(omega * t);
+q0 = 250.
+omega = 2.*pi/24.
 
 set output './q_est.png'
 set ylabel 'Heat Flux [W/m2]'
-step = 100
-plot 'synthetic_data.txt' using 1:2 every step with lines lw 2 title 'q - Exact',\
-     'estimates.txt' using 1:2 every step with lines lw 2 title 'q - Est'
+step = 1
+plot 'estimates.txt' using 1:12 every step with lines lw 2 title 'q - Est',\
+     'estimates.txt' using 1:(f($1)) every step with lines lw 2 title 'q - Exact'
 
 unset output
 unset terminal

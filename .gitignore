@@ -1,0 +1,16 @@
+# Ignore everything by default
+*
+
+# Keep the ignore file itself
+!.gitignore
+
+# Keep source code and allow files inside it
+!src/
+!src/**
+
+# Keep data and allow files inside it
+!data/
+!data/**
+
+# Keep makefile
+!makefile

@@ -6,7 +6,7 @@ int read_data(double **data, int *Ndays){
     char path[size_of_string];
     char filename[6][size_of_string];
     // Filenames
-    strcpy(path, "../data_Julien/");
+    strcpy(path, "data/");
     snprintf(filename[0], size_of_string, "%s%s", path, "tsave.txt");
     snprintf(filename[1], size_of_string, "%s%s", path, "Twall1.txt");
     snprintf(filename[2], size_of_string, "%s%s", path, "Twall2.txt");
